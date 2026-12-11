@@ -117,6 +117,10 @@ jobs:
           echo "=== full-screen interface, as installed"; trace "$RUNNER_TEMP/exec.log" 75 "$bin"
           echo "=== doctor, as installed"; trace "$RUNNER_TEMP/exec-doctor.log" 120 "$bin doctor"
           echo "--- what doctor showed:"; sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$RUNNER_TEMP/exec-doctor.log.out" | tr -s '\r' '\n' | grep -a . | cut -c1-200 | tail -45
+          # Claude Code's own report: it searches with the system's rg, and background updates are off.
+          doc=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$RUNNER_TEMP/exec-doctor.log.out")
+          grep -q 'Search: OK (/' <<<"$doc" || { echo "::error::doctor does not report the system's rg"; exit 1; }
+          grep -q 'Auto-updates: disabled' <<<"$doc" || { echo "::error::doctor does not report auto-updates as disabled"; exit 1; }
           echo "=== control: full-screen interface without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" 75 "env DISABLE_AUTOUPDATER=1 qemu-x86_64 -cpu max $real"
           echo "=== started outside QEMU, control:"; outside "$RUNNER_TEMP/exec-control.log"
           echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"; outside "$RUNNER_TEMP/exec-doctor.log"

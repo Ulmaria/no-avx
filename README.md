@@ -1,6 +1,6 @@
 # legacy-cpu-agents
 
-AI coding agents — **opencode**, **Cline CLI**, **Antigravity CLI** — on old x86-64 PCs: Core 2 Duo/Quad, Pentium
+AI coding agents — **opencode**, **Cline CLI**, **Claude Code**, **Antigravity CLI** — on old x86-64 PCs: Core 2 Duo/Quad, Pentium
 Dual-Core, Celeron, Athlon 64 X2, Phenom II and anything else without SSE4.2/POPCNT/AVX.
 
 ## Current builds
@@ -8,15 +8,17 @@ Dual-Core, Celeron, Athlon 64 X2, Phenom II and anything else without SSE4.2/POP
 | Tool | Version | Release |
 | --- | --- | --- |
 | Bun | 1.4.5 | `bun-v1.4.5-legacy` |
-| opencode | 2.4.2 | `opencode-v2.4.2-legacy` |
+| opencode | 2.5.1 | `opencode-v2.5.1-legacy` |
 | opencode, 1.x line | 1.19.6 | `opencode-v1.19.6-legacy` |
 | Cline CLI | 3.0.76 | `cline-v3.0.76-legacy` |
+| Claude Code | newest at install time | official binary, through QEMU where it crashes |
+| Antigravity CLI | newest at install time | official binary, through QEMU where it crashes |
 
 The installer takes the newest of each. See [Changes](#changes) for what was done and what is still open.
 
 ## Symptoms this fixes
 
-On an old PC, `opencode`, `cline`, `bun` or `agy` dies right away with one of:
+On an old PC, `opencode`, `cline`, `claude`, `bun` or `agy` dies right away with one of:
 
 ```
 Illegal instruction (core dumped)
@@ -50,6 +52,7 @@ Rebuilds the whole stack from upstream sources with one change of CPU floor — 
 | `3. Apps` | `opencode` (1.x and 2.x), `cline` | their own release build scripts, run by the legacy bun so `--compile` embeds it; opencode 2.x (`packages/cli`) is built as upstream's release workflow does, models catalog first; Cline gets [one patch](patches/cline) that disables auto-update to the official AVX build, and the build step makes `node-machine-id` read `/proc/sys/kernel/hostname` instead of running `hostname`, which Arch lacks. Cline's build refuses to run when its bundled license notices are for another Bun version, so its own `update-bun-runtime.ts` rewrites them first |
 | `5. Installer` | — | runs `install.sh` for real on every change to it and starts each tool |
 | `6. Whole system` | — | a whole Linux VM on an emulated Core 2: see [below](#the-whole-system-test) |
+| `7. Claude Code` | — | Claude Code is closed source, built on Anthropic's own Bun, so it cannot be rebuilt on the legacy one. The official binary runs from Nehalem (2008, SSE4.2) on and dies on a Core 2 at an SSE4.1 `ptest`. The installer runs it through `qemu-x86_64 -cpu max` when it detects that: see [Claude Code](#claude-code) |
 | `4. Antigravity` | — | agy is closed source (Go + C++ built for x86-64-v2): it SIGILLs on a Core 2 at its first SSE4.1 `pmulld`. The installer runs the official binary through `qemu-x86_64 -cpu max` when it detects that |
 
 JavaScriptCore's JIT already picks SSE4.1/POPCNT/AVX at run time from CPUID, and SIMD-heavy libraries (simdutf,
@@ -103,6 +106,24 @@ Results so far, over seven runs:
 
 Emulation proves which instructions run. It does not reproduce the timing of a real old PC: that is the final test.
 
+### Claude Code
+
+Claude Code ships as one closed binary, so the installer takes the official one from `downloads.claude.ai`
+(the same file `https://claude.ai/install.sh` fetches), checks it against the SHA-256 in that release's manifest, and
+starts it once. If it starts, it is linked as it is. If it dies with an illegal instruction, `claude` becomes a small
+script that runs the unmodified binary through QEMU's user-mode emulator, with two of Claude Code's own
+[documented settings](https://code.claude.com/docs/en/env-vars):
+
+- `USE_BUILTIN_RIPGREP=0`: Claude Code searches files with a ripgrep stored inside its binary and started as a
+  separate program. QEMU's user-mode emulation does not follow a program into the programs it starts, so that copy
+  would run on the real CPU and crash. With this setting it uses the system's `rg`, which the installer installs.
+- `DISABLE_AUTOUPDATER=1`: no background updates. Run the installer again to update.
+
+Workflow `7. Claude Code` checks the official binary on emulated CPUs (illegal instruction on Conroe, Opteron_G2 and
+Penryn; fine from Nehalem on), runs the installer's QEMU path, and traces every program started to prove the
+official binary is never started outside QEMU. Workflow `6. Whole system` installs and uses it inside the emulated
+Core 2 VM, where anything started outside QEMU would show up in the kernel log.
+
 ## Install on the old PC
 
 Any 64-bit (x86_64) Linux: Debian, Ubuntu, Mint, Arch Linux, Fedora, openSUSE... Three steps:
@@ -113,7 +134,9 @@ Any 64-bit (x86_64) Linux: Debian, Ubuntu, Mint, Arch Linux, Fedora, openSUSE...
 curl -fsSL https://raw.githubusercontent.com/Ulmaria/legacy-cpu-agents/main/install.sh | bash
 ```
 
-That installs all four: `bun`, `opencode`, `cline` and `agy`. They are downloaded at the same time, then installed one by one. For only some of them, list them at the end:
+That installs all five: `bun`, `opencode`, `cline`, `agy` and `claude`, one after another. Each step shows what it
+is doing: a progress bar for every download, the seconds so far for every slow step, and a summary at the end. For
+only some of them, list them at the end:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Ulmaria/legacy-cpu-agents/main/install.sh | bash -s -- opencode cline
@@ -164,11 +187,12 @@ where programs are) or run the installer again.
   (common on shared connections). Wait a few minutes, or set `GITHUB_TOKEN` to a GitHub token first.
 - On a slow PC, if `opencode` exits with `ECONNREFUSED` or `cline hub start` times out, run it again: the background
   part was still starting.
-- **Antigravity (`agy`)** is closed source, so it can't be rebuilt. If it crashes on your CPU, the installer runs
-  the official binary through QEMU, which provides the missing instructions in software. It's slower than native,
-  and it keeps working after Antigravity updates itself.
+- **Antigravity (`agy`) and Claude Code (`claude`)** are closed source, so they can't be rebuilt. If one crashes
+  on your CPU, the installer runs the official binary through QEMU, which provides the missing instructions in
+  software. That is slower than native: expect a pause when it starts. `agy` keeps working after Antigravity
+  updates itself; Claude Code's background updates are off, so run the installer again to update it.
 - Everything goes into `~/.local/bin` and `~/.local/share/legacy-cpu-agents`; nothing needs `sudo` except
-  installing QEMU for `agy`. On Arch, if pacman's package list is out of date, that runs a full `pacman -Syu`.
+  installing QEMU for `agy` and `claude`, and ripgrep for `claude`. On Arch, if pacman's package list is out of date, that runs a full `pacman -Syu`.
 
 ## In Ulmaria
 
@@ -184,12 +208,24 @@ Run the workflows in order from the Actions tab with the new versions: `1. WebKi
 
 - `1. WebKit` is only needed when the Bun release pins a new WebKit commit (1.4.5 uses the same one as 1.4.4).
 - GitHub's "latest release" of opencode points at the 1.x line; look at the release list for the newest 2.x.
+- `3. Apps` never replaces a release that already exists (other installers pin its checksum). An input left empty
+  takes its default: type `none` to skip a tool.
 - oven-sh deletes old toolchain images from ghcr.io. `2. Bun` then uses this repo's copy
   (`ghcr.io/ulmaria/legacy-cpu-agents-toolchain`), or builds the `base` stage of oven-sh/WebKit's Dockerfile at the
   pinned commit and keeps a copy.
 - To use new builds in Ulmaria, copy their tags and checksums into the installer's `pins-agents.env`.
 
 ## Changes
+
+**2026-12-11**
+
+- Renamed from `legacy-cpu-agents` to `no-avx` (the old address redirects).
+- New: **Claude Code**, the official binary through QEMU on CPUs it crashes on, and workflow `7. Claude Code`.
+- opencode 2.4.2 → 2.5.1. Bun 1.4.5, Cline CLI 3.0.76 and opencode 1.19.6 were still the newest.
+- `install.sh` shows progress for every step and installs one tool after another; workflow `5. Installer` also
+  runs it inside a terminal.
+- `3. Apps` no longer replaces an existing release. Cline 3.0.76 was rebuilt and replaced once by mistake on this
+  day: its checksum changed, the version did not.
 
 **2026-11-28**
 
