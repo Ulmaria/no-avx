@@ -103,7 +103,10 @@ jobs:
           # doctor without a terminal, as in a script: that is where it checks ripgrep.
           trace() {  # trace <log> <command...>
             local log=$1; shift
-            timeout --signal=TERM --kill-after=10 300 strace -f -e trace=execve -o "$log" "$@" </dev/null >/dev/null 2>&1 || true
+            local rc=0
+            timeout --signal=TERM --kill-after=10 300 strace -f -e trace=execve -o "$log" "$@" </dev/null >"$log.out" 2>&1 || rc=$?
+            echo "exit $rc; output: $(tr -c '[:print:]\n' ' ' <"$log.out" | grep . | tail -12 | cut -c1-300)"
+            echo "last lines of the trace:"; grep -v -E 'exited with 0|SIGCHLD' "$log" | tail -12 | cut -c1-260
             grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
           }
           echo "=== as installed"; trace "$RUNNER_TEMP/exec.log" "$bin" doctor
