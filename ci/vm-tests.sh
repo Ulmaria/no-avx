@@ -46,9 +46,14 @@ if [ "${STRESS:-0}" -gt 0 ]; then
     cd - >/dev/null || exit 1
     echo "official builds for comparison: ${official[*]}"
   fi
-  for app in opencode cline bun "$old/opencode" "$old/cli-linux-x64/bin/cline" "${official[@]}"; do
+  # STRESS_APPS / STRESS_FTL narrow the run (e.g. STRESS_APPS="opencode cline" STRESS_FTL=1), to afford more starts.
+  # Any BUN_JSC_* variable in the environment reaches the programs: that is how a JavaScriptCore setting is tried.
+  env | grep '^BUN_JSC_' || echo "(no BUN_JSC_ settings)"
+  apps=(opencode cline bun "$old/opencode" "$old/cli-linux-x64/bin/cline" "${official[@]}")
+  [ -z "${STRESS_APPS:-}" ] || read -r -a apps <<<"$STRESS_APPS"
+  for app in "${apps[@]}"; do
     [ -x "$(command -v "$app")" ] || { echo "STRESS  $app  missing"; continue; }
-    for ftl in 1 0; do
+    for ftl in ${STRESS_FTL:-1 0}; do
       bad=0 aborts=0
       for i in $(seq 1 "$STRESS"); do
         if ! BUN_JSC_useFTLJIT=$ftl timeout 120 "$app" --version >/tmp/stress.log 2>&1; then

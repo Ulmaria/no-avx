@@ -15,6 +15,9 @@ on:
       stress:
         description: "Repeat the full-screen interfaces this many times with the FTL JIT on and off (0 = no)"
         default: "0"
+      stress_env:
+        description: "With stress: settings for that run, e.g. STRESS_APPS='opencode cline' STRESS_FTL=1 BUN_JSC_usePollingTraps=1"
+        default: ""
       tests:
         description: "all = bun, opencode, cline, then claude; claude = only Claude Code (through QEMU inside the VM)"
         default: "all"
@@ -122,7 +125,7 @@ jobs:
           "$RUNNER_TEMP/vm" 'sudo dmesg -C'
       - name: Use every tool on the emulated CPU
         run: |
-          "$RUNNER_TEMP/vm" "STRESS=${{ inputs.stress }} ONLY=${{ inputs.tests == 'claude' && 'claude' || '' }} bash /tmp/vm-tests.sh"
+          "$RUNNER_TEMP/vm" "${{ inputs.stress_env }} STRESS=${{ inputs.stress }} ONLY=${{ inputs.tests == 'claude' && 'claude' || '' }} bash /tmp/vm-tests.sh"
       - name: No process anywhere in the VM hit an illegal instruction
         if: always()
         run: |
