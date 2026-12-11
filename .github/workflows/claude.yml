@@ -108,14 +108,15 @@ jobs:
           printf -- '---\nname: hello\ndescription: says hello\n---\nSay hello.\n' > .claude/skills/hello/SKILL.md
           trace() {  # trace <log> <seconds> <command line>
             local log=$1 secs=$2 rc=0; shift 2
-            setsid --wait timeout --signal=TERM --kill-after=15 "$secs" strace -f -e trace=execve -o "$log" \
+            setsid --wait timeout --signal=TERM --kill-after=15 "$secs" strace -f -e trace=execve,execveat -o "$log" \
               script -qefc "stty cols 120 rows 40; exec $*" /dev/null >"$log.out" 2>&1 < <(sleep $((secs + 30))) || rc=$?
             echo "exit $rc, $(wc -c <"$log.out") bytes drawn; programs started:"
-            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-220 | sort | uniq -c | sort -rn | head -30
+            grep -E 'execve(at)?\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-220 | sort | uniq -c | sort -rn | head -30
           }
           outside() { grep -E 'execve\(' "$1" | grep -v ENOENT | grep -E "execve\(\"($real|/proc/self/exe)\"" | cut -c1-220 || true; }
           echo "=== full-screen interface, as installed"; trace "$RUNNER_TEMP/exec.log" 75 "$bin"
           echo "=== doctor, as installed"; trace "$RUNNER_TEMP/exec-doctor.log" 120 "$bin doctor"
+          echo "--- what doctor showed:"; sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$RUNNER_TEMP/exec-doctor.log.out" | tr -s '\r' '\n' | grep -a . | cut -c1-200 | tail -45
           echo "=== control: full-screen interface without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" 75 "env DISABLE_AUTOUPDATER=1 qemu-x86_64 -cpu max $real"
           echo "=== started outside QEMU, control:"; outside "$RUNNER_TEMP/exec-control.log"
           echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"; outside "$RUNNER_TEMP/exec-doctor.log"

@@ -38,11 +38,11 @@ step() { step_n=$((step_n + 1)); printf '\n%s[%d/%d] %s%s\n' "$B" "$step_n" "${#
 # spin <message> <command...>: run the command while showing the message, a spinner and the seconds so far.
 # Its output goes to $tmp/out; the caller shows it if the command fails (see fail).
 spin() {
-  local msg=$1; shift
+  local msg=$1 rc; shift
   if [ $tty = 0 ]; then
     info "$msg..."
-    "$@" >"$tmp/out" 2>&1 </dev/null
-    return
+    "$@" >"$tmp/out" 2>&1 </dev/null && return
+    rc=$?; echo "(exit status $rc)" >>"$tmp/out"; return $rc
   fi
   "$@" >"$tmp/out" 2>&1 </dev/null &
   local pid=$! i=0 t0=$SECONDS frames='|/-\'
@@ -51,7 +51,8 @@ spin() {
     sleep 0.2
   done
   printf '\r\033[K'
-  wait "$pid"
+  wait "$pid" && return
+  rc=$?; echo "(exit status $rc)" >>"$tmp/out"; return $rc
 }
 # fail <message>: show what the last spin command printed, then stop.
 fail() { sed 's/^/    | /' "$tmp/out" >&2 || true; die "$*"; }
