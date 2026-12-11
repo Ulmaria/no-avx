@@ -243,7 +243,8 @@ download_agy() {
   step "agy  ${D}Antigravity CLI, official build$N"
   spin "looking up the newest Antigravity CLI" curl -fsSL --retry 3 -o "$tmp/agy.json" \
     "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest" ||
-    fail "could not find the latest Antigravity CLI release (GitHub may be limiting this address: try again in a few minutes)"
+    spin "looking up the newest Antigravity CLI another way" feed_tags google-antigravity/antigravity-cli "$tmp/agy.json" ||
+    fail "could not find the latest Antigravity CLI release; check the connection and run this again"
   ver=$(grep -o '"tag_name": *"[^"]*"' "$tmp/agy.json" | head -1 | cut -d'"' -f4)
   [ -n "$ver" ] || die "could not find the latest Antigravity CLI release"
   info "downloading agy_cli_linux_x64.tar.gz $ver$(asset_mb "$tmp/agy.json" "$ver" agy_cli_linux_x64.tar.gz)"
@@ -305,10 +306,18 @@ install_claude() {
 auth=()
 [ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 echo
-spin "looking up the newest builds" curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$tmp/releases.json" \
-  "https://api.github.com/repos/$REPO/releases?per_page=100" ||
-  fail "could not list the releases of $REPO (GitHub may be limiting this address: try again in a few minutes)"
-ok "found the newest builds"
+# The release feed is the fallback: it is not counted against that limit (it has the tags, not the sizes).
+feed_tags() {
+  curl -fsSL --retry 3 "https://github.com/$1/releases.atom" | grep -o '/releases/tag/[^"]*' |
+    sed 's|.*/|"tag_name": "|; s|$|"|' > "$2" && [ -s "$2" ]
+}
+case " ${tools[*]} " in *" bun "*|*" opencode "*|*" cline "*)
+  spin "looking up the newest builds" curl -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$tmp/releases.json" \
+    "https://api.github.com/repos/$REPO/releases?per_page=100" ||
+    spin "looking up the newest builds another way" feed_tags "$REPO" "$tmp/releases.json" ||
+    fail "could not list the releases of $REPO; check the connection and run this again"
+  ok "found the newest builds" ;;
+esac
 
 # One tool at a time, so each has its own progress bar and a failure names the tool it belongs to.
 for t in "${tools[@]}"; do

@@ -41,3 +41,16 @@ jobs:
           "$LEGACY_BIN_DIR/bun" --version
           OPENCODE_DISABLE_AUTOUPDATE=1 "$LEGACY_BIN_DIR/opencode" --version
           CLINE_NO_AUTO_UPDATE=1 "$LEGACY_BIN_DIR/cline" --version
+
+      # GitHub limits anonymous API calls per address, and shared addresses run out. The installer then reads
+      # the release feed. A token GitHub rejects makes the API call fail the same way.
+      - name: Same again with GitHub's API refusing (the fallback lookup)
+        run: |
+          set -euo pipefail
+          export LEGACY_BIN_DIR="$RUNNER_TEMP/bin3" LEGACY_SHARE_DIR="$RUNNER_TEMP/share3" HOME="$RUNNER_TEMP/home3"
+          mkdir -p "$HOME"
+          GITHUB_TOKEN=not-a-token bash install.sh bun opencode cline | tee "$RUNNER_TEMP/fallback.log"
+          grep -q "another way" "$RUNNER_TEMP/fallback.log"
+          "$LEGACY_BIN_DIR/bun" --version
+          OPENCODE_DISABLE_AUTOUPDATE=1 "$LEGACY_BIN_DIR/opencode" --version
+          CLINE_NO_AUTO_UPDATE=1 "$LEGACY_BIN_DIR/cline" --version

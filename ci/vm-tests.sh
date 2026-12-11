@@ -139,7 +139,10 @@ else
 fi
 
 step "opencode: background service (a separate process the full-screen interface talks to)"
-check "opencode service start" timeout 300 opencode service start
+# Like cline's hub below: opencode's own wait for its service can run out on the emulated CPU while the service
+# is still coming up. It must answer within 90 s; a crash (a signal) fails.
+check "opencode service start" bash -c 'timeout 300 opencode service start; rc=$?; [ $rc -eq 0 ] && exit 0; [ $rc -ge 124 ] && exit $rc
+  for i in $(seq 1 18); do sleep 5; timeout 60 opencode service status >/dev/null 2>&1 && { echo "(up after its own time limit)"; exit 0; }; done; exit $rc'
 sleep 30
 check "opencode service status" timeout 120 opencode service status
 find "$HOME/.local/share/opencode" "$HOME/.local/state/opencode" -name '*.log' 2>/dev/null | head -5 | while read -r f; do
