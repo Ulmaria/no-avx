@@ -100,19 +100,21 @@ jobs:
           set -uo pipefail
           export HOME="$RUNNER_TEMP/home2" TERM=xterm LANG=C.UTF-8
           bin="$RUNNER_TEMP/bin/claude" real="$RUNNER_TEMP/share/claude/claude"
+          # doctor without a terminal, as in a script: that is where it checks ripgrep.
           trace() {  # trace <log> <command...>
             local log=$1; shift
-            timeout --signal=TERM --kill-after=10 120 strace -f -e trace=execve -o "$log" \
-              script -qefc "$*" /dev/null </dev/null >/dev/null 2>&1 || true
-            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)//' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
+            timeout --signal=TERM --kill-after=10 300 strace -f -e trace=execve -o "$log" "$@" </dev/null >/dev/null 2>&1 || true
+            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
           }
-          echo "=== as installed"; trace "$RUNNER_TEMP/exec.log" "$bin doctor"
-          echo "=== control: without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" "qemu-x86_64 -cpu max $real doctor"
+          echo "=== as installed"; trace "$RUNNER_TEMP/exec.log" "$bin" doctor
+          echo "=== control: without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" qemu-x86_64 -cpu max "$real" doctor
           outside() { grep -E 'execve\(' "$1" | grep -v ENOENT | grep -E "execve\(\"($real|/proc/self/exe)\"" || true; }
           echo "=== started outside QEMU, control:"; outside "$RUNNER_TEMP/exec-control.log"
           echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"
           [ -z "$(outside "$RUNNER_TEMP/exec.log")" ] || { echo "::error::the official binary was started outside QEMU"; exit 1; }
-          grep -E 'execve\("[^"]*/rg"' "$RUNNER_TEMP/exec.log" | grep -v ENOENT | head -2 || echo "::warning::doctor did not start the system's rg"
+          # The control must show the problem (else this test proves nothing), and the installed setup must use rg.
+          [ -n "$(outside "$RUNNER_TEMP/exec-control.log")" ] || echo "::warning::the control did not start the binary's own ripgrep: is this test still looking at the right thing?"
+          grep -E 'execve\("[^"]*/rg"' "$RUNNER_TEMP/exec.log" | grep -v ENOENT | head -2 | grep . || { echo "::error::doctor did not start the system's rg"; exit 1; }
       - name: Full-screen interface through QEMU
         timeout-minutes: 10
         run: |
