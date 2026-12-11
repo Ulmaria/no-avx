@@ -1,4 +1,4 @@
-# legacy-cpu-agents
+# no-avx
 
 AI coding agents — **opencode**, **Cline CLI**, **Claude Code**, **Antigravity CLI** — on old x86-64 PCs: Core 2 Duo/Quad, Pentium
 Dual-Core, Celeron, Athlon 64 X2, Phenom II and anything else without SSE4.2/POPCNT/AVX.
@@ -104,6 +104,13 @@ Results so far, over seven runs:
   such crash. The `stress` input repeats the starts and counts failures, with the official builds included when the
   emulated CPU can run them.
 
+On 2026-12-11, with opencode 2.5.1, the single-core VM was less steady than before: two full runs each had
+failures (a tier-up abort in `cline hub start`; in the other a segmentation fault in `cline --version`, an abort in
+opencode's TUI and time limits hit), never an illegal instruction. A stress run of 15 starts each, FTL on and off,
+gave: opencode 2.5.1 failed 1 of 30, Cline 3.0.76 2 of 30, Bun 0 of 30; the previous builds in the same VM,
+opencode 1.19.4 0 of 30 and Cline 3.0.73 1 of 30. The old builds fail there too, so this points at the emulator
+again, but the sample is small.
+
 Emulation proves which instructions run. It does not reproduce the timing of a real old PC: that is the final test.
 
 ### Claude Code
@@ -131,7 +138,7 @@ Any 64-bit (x86_64) Linux: Debian, Ubuntu, Mint, Arch Linux, Fedora, openSUSE...
 **1. Run the installer**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ulmaria/legacy-cpu-agents/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/abderrahmane-harouat/no-avx/main/install.sh | bash
 ```
 
 That installs all five: `bun`, `opencode`, `cline`, `agy` and `claude`, one after another. Each step shows what it
@@ -139,7 +146,7 @@ is doing: a progress bar for every download, the seconds so far for every slow s
 only some of them, list them at the end:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ulmaria/legacy-cpu-agents/main/install.sh | bash -s -- opencode cline
+curl -fsSL https://raw.githubusercontent.com/abderrahmane-harouat/no-avx/main/install.sh | bash -s -- opencode cline
 ```
 
 **2. Open a new terminal**
@@ -211,7 +218,7 @@ Run the workflows in order from the Actions tab with the new versions: `1. WebKi
 
 **2026-12-11**
 
-- Renamed from `legacy-cpu-agents` to `no-avx` (the old address redirects).
+- Renamed from `legacy-cpu-agents` to `no-avx`, now at `abderrahmane-harouat/no-avx` (old addresses redirect).
 - New: **Claude Code**, the official binary through QEMU on CPUs it crashes on, and workflow `7. Claude Code`.
 - opencode 2.4.2 → 2.5.1. Bun 1.4.5, Cline CLI 3.0.76 and opencode 1.19.6 were still the newest.
 - `install.sh` shows progress for every step and installs one tool after another; workflow `5. Installer` also

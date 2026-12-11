@@ -31,7 +31,7 @@ tui() {
 if [ "${STRESS:-0}" -gt 0 ]; then
   step "stress: $STRESS starts each, FTL on and off"
   old=$(mktemp -d)
-  base=https://github.com/Ulmaria/legacy-cpu-agents/releases/download
+  base=https://github.com/abderrahmane-harouat/no-avx/releases/download
   curl -fsSL "$base/opencode-v1.19.4-legacy/opencode-linux-x64-legacy.tar.gz" | tar -xz -C "$old" || true
   curl -fsSL "$base/cline-v3.0.73-legacy/cline-linux-x64-legacy.tar.gz" | tar -xz -C "$old" || true
   # On a CPU that can run them, the official builds too: if they fail the same way here, the cause is not our rebuild.
