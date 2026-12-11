@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Install opencode, Cline CLI and Bun built for old x86-64 CPUs (Core 2, Pentium Dual-Core, Celeron, Athlon 64 X2,
-# Phenom II, ...), and make the Antigravity CLI usable on them.
+# Phenom II, ...), and make Claude Code and the Antigravity CLI usable on them.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Ulmaria/legacy-cpu-agents/main/install.sh | bash
-#   curl -fsSL .../install.sh | bash -s -- opencode cline      # only some of: bun opencode cline agy
+#   curl -fsSL .../install.sh | bash -s -- opencode cline      # only some of: bun opencode cline agy claude
 #
 # Installs into ~/.local/bin (override with LEGACY_BIN_DIR). Any x86_64 Linux with glibc 2.17+: Debian/Ubuntu/Mint,
-# Arch, Fedora and openSUSE get QEMU (for agy) from their package manager when it is needed.
+# Arch, Fedora and openSUSE get QEMU (for agy and claude) from their package manager when it is needed.
 set -euo pipefail
 
 REPO=Ulmaria/legacy-cpu-agents
 BIN=${LEGACY_BIN_DIR:-$HOME/.local/bin}
 SHARE=${LEGACY_SHARE_DIR:-$HOME/.local/share/legacy-cpu-agents}
 tools=("$@")
-[ ${#tools[@]} -gt 0 ] || tools=(bun opencode cline agy)
+[ ${#tools[@]} -gt 0 ] || tools=(bun opencode cline agy claude)
 
 # Everything the user sees. On a terminal: colours, a progress bar for each download and a spinner with the seconds
 # so far for each slow step, so it never looks stuck. In a pipe or a log: the same lines, plain.
@@ -99,8 +99,9 @@ for f in ssse3 sse4_1 sse4_2 popcnt avx avx2; do grep -qw "$f" <<<"$flags" || mi
 for i in "${!tools[@]}"; do
   case "${tools[$i]}" in
     antigravity) tools[i]=agy ;;
-    bun | opencode | cline | agy) ;;
-    *) die "unknown tool '${tools[$i]}' (choose from: bun opencode cline agy)" ;;
+    claude-code) tools[i]=claude ;;
+    bun | opencode | cline | agy | claude) ;;
+    *) die "unknown tool '${tools[$i]}' (choose from: bun opencode cline agy claude)" ;;
   esac
 done
 say "Installing old-CPU builds of: ${tools[*]}"
@@ -184,17 +185,58 @@ install_cline() {
   started cline "$BIN/cline" --version
 }
 
-# probe_rc <cmd...>: run it with no output and print its exit status (132 = SIGILL). On old CPUs agy is expected to
-# crash here, and bash reports a crashed child ("Illegal instruction (core dumped)") on its own stderr, sometimes
-# only after the command's redirections are gone. Run it in a subshell whose stderr is /dev/null for good: the
-# report goes there, and the subshell itself exits normally, so this shell has nothing to report.
+# Closed-source tools (Antigravity CLI, Claude Code) cannot be rebuilt. If the official binary runs here, it is used
+# directly; if it dies with an illegal instruction (both need SSE4.1/SSE4.2/POPCNT), it is run through QEMU's
+# user-mode emulator, which provides those instructions in software. The binary is the official, unmodified one.
+
+# probe_rc <cmd...>: run it with no output and print its exit status (132 = SIGILL). On old CPUs the official binary
+# is expected to crash here, and bash reports a crashed child ("Illegal instruction (core dumped)") on its own
+# stderr, sometimes only after the command's redirections are gone. Run it in a subshell whose stderr is /dev/null
+# for good: the report goes there, and the subshell itself exits normally, so this shell has nothing to report.
+# LEGACY_FORCE_QEMU=1 answers 132 without running it: the tests use that to take the QEMU path on a modern CPU.
 probe_rc() {
+  if [ -n "${LEGACY_FORCE_QEMU:-}" ]; then echo 132; return; fi
   (exec 2>/dev/null; "$@" >/dev/null </dev/null && echo 0 || echo $?)
 }
 
-# Antigravity CLI is closed source, so it cannot be rebuilt. If the official binary runs here, use it directly;
-# if it dies with an illegal instruction (it needs SSE4.1/SSE4.2/POPCNT), run it through QEMU's user-mode
-# emulator, which provides those instructions in software. The binary itself is the official, unmodified one.
+# official <name> <binary> [VAR=value...]: make $BIN/<name> run the official binary: a link to it if it starts on
+# this CPU, else a script that runs it through QEMU with those settings. Then start it once.
+official() {
+  local name=$1 bin=$2 rc v; shift 2
+  rc=$(probe_rc "$bin" --version)
+  rm -f "$BIN/$name" # it may be a link: writing the script below would go through it, into another program
+  if [ "$rc" -eq 0 ]; then
+    ln -s "$bin" "$BIN/$name"
+    ok "installed $(short "$BIN/$name"); the official build runs natively on this CPU"
+    v=$("$BIN/$name" --version 2>/dev/null | grep -m1 . || true)
+    installed+=("$(printf '%-9s %s' "$name" "$v")")
+    return
+  fi
+  # 132 = SIGILL, the expected result on old CPUs; anything else is unusual, so show it.
+  if [ "$rc" -eq 132 ]; then info "$name will run through QEMU (normal on this CPU: the official build needs SSE4.1/SSE4.2)"
+  else info "$name did not start natively (exit $rc); setting it up to run through QEMU"
+  fi
+  if ! command -v qemu-x86_64 >/dev/null; then
+    info "installing QEMU with your package manager (sudo may ask for your password)"
+    pkg_install qemu-user qemu-user qemu-user qemu-linux-user ||
+      die "could not install QEMU; install your distro's qemu-user package (it provides qemu-x86_64) and run this again"
+    ok "QEMU installed"
+  fi
+  {
+    echo '#!/bin/sh'
+    echo "# $name through QEMU: the official binary needs SSE4.1/SSE4.2/POPCNT, which this CPU lacks."
+    for v in "$@"; do echo "export $v"; done
+    echo "exec qemu-x86_64 -cpu max \"$bin\" \"\$@\""
+  } >"$BIN/$name"
+  chmod +x "$BIN/$name"
+  ok "installed $(short "$BIN/$name") (through QEMU; expect it to be slower than the others)"
+  spin "starting $name once through QEMU (this one can take a minute)" "$BIN/$name" --version ||
+    fail "$name did not start even under QEMU; please open an issue at https://github.com/$REPO"
+  v=$(grep -m1 . "$tmp/out" || true)
+  ok "$name works${v:+: $v}"
+  installed+=("$(printf '%-9s %s' "$name" "$v")")
+}
+
 download_agy() {
   local ver
   step "agy  ${D}Antigravity CLI, official build$N"
@@ -209,40 +251,52 @@ download_agy() {
   ok "downloaded"
 }
 install_agy() {
-  local dir=$SHARE/agy v
+  local dir=$SHARE/agy
   rm -rf "$dir" && mkdir -p "$dir"
   spin "unpacking" tar -xzf "$tmp/agy.tar.gz" -C "$dir" || fail "could not unpack the Antigravity CLI"
   [ -x "$dir/antigravity" ] || die "unexpected Antigravity archive layout"
   [ -e "$BIN/agy" ] && [ ! -e "$BIN/agy.official-backup" ] && mv "$BIN/agy" "$BIN/agy.official-backup"
+  official agy "$dir/antigravity"
+}
 
-  local rc; rc=$(probe_rc "$dir/antigravity" --version)
-  if [ $rc -eq 0 ]; then
-    ln -sf "$dir/antigravity" "$BIN/agy"
-    ok "installed $(short "$BIN/agy"); it runs natively on this CPU"
-    installed+=("$(printf '%-9s %s' agy "$("$BIN/agy" --version 2>/dev/null | grep -m1 . || true)")")
-  else
-    # 132 = SIGILL, the expected result on old CPUs; anything else is unusual, so show it.
-    if [ "$rc" -eq 132 ]; then info "agy will run through QEMU (normal on this CPU: the official build needs SSE4.1/SSE4.2)"
-    else info "agy did not start natively (exit $rc); setting it up to run through QEMU"
+# Claude Code: the official binary from Anthropic's download server (the one https://claude.ai/install.sh fetches),
+# checked against the sha256 in that release's manifest.
+CLAUDE_URL=https://downloads.claude.ai/claude-code-releases
+download_claude() {
+  local ver platform=linux-x64 flat sum size
+  step "claude  ${D}Claude Code, official build$N"
+  # Same test as the official installer: a musl system (Alpine, Void musl) needs the musl build.
+  if [ -f /lib/libc.musl-x86_64.so.1 ] || ldd /bin/ls 2>&1 | grep -q musl; then platform=linux-x64-musl; fi
+  spin "looking up the newest Claude Code" curl -fsSL --retry 3 -o "$tmp/claude.ver" "$CLAUDE_URL/latest" ||
+    fail "could not reach downloads.claude.ai (it is not available in every country: https://www.anthropic.com/supported-countries)"
+  ver=$(head -c 40 "$tmp/claude.ver" | tr -d '[:space:]')
+  case "$ver" in [0-9]*.[0-9]*.[0-9]*) ;; *) die "downloads.claude.ai did not answer with a version" ;; esac
+  curl -fsSL --retry 3 -o "$tmp/claude.json" "$CLAUDE_URL/$ver/manifest.json" || die "could not download the Claude Code $ver manifest"
+  flat=$(tr -d ' \n\r\t' <"$tmp/claude.json")
+  sum=$(sed -n 's/.*"'"$platform"'":{[^{}]*"checksum":"\([a-f0-9]\{64\}\)".*/\1/p' <<<"$flat")
+  size=$(sed -n 's/.*"'"$platform"'":{[^{}]*"size":\([0-9]*\).*/\1/p' <<<"$flat")
+  [ -n "$sum" ] || die "Claude Code $ver has no $platform build in its manifest"
+  info "downloading claude $ver${size:+ ($((size / 1048576)) MB)}"
+  get "$CLAUDE_URL/$ver/$platform/claude" "$tmp/claude" || die "could not download Claude Code; check the connection and run this again"
+  echo "$sum  $tmp/claude" | sha256sum -c --quiet - || die "checksum mismatch for Claude Code $ver; run this again"
+  ok "downloaded, checksum verified"
+}
+install_claude() {
+  local dir=$SHARE/claude
+  rm -rf "$dir" && mkdir -p "$dir"
+  install -m755 "$tmp/claude" "$dir/claude"
+  rm -f "$tmp/claude"
+  # Settings for the QEMU case only (official ignores them when the binary runs natively):
+  # - Claude Code searches files with the ripgrep inside its own binary, which it starts as a separate program:
+  #   that copy would run outside QEMU and crash. USE_BUILTIN_RIPGREP=0 makes it use the system's rg.
+  # - Its updater would replace this script with a link to the new official binary, which crashes here.
+  #   Run this installer again to update.
+  official claude "$dir/claude" USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1
+  if [ ! -L "$BIN/claude" ] && ! command -v rg >/dev/null; then
+    info "installing ripgrep, which Claude Code searches files with (sudo may ask for your password)"
+    if pkg_install ripgrep ripgrep ripgrep ripgrep; then ok "ripgrep installed"
+    else warn "could not install ripgrep; install your distro's ripgrep package, or Claude Code cannot search files"
     fi
-    if ! command -v qemu-x86_64 >/dev/null; then
-      info "installing QEMU with your package manager (sudo may ask for your password)"
-      pkg_install qemu-user qemu-user qemu-user qemu-linux-user ||
-        die "could not install QEMU; install your distro's qemu-user package (it provides qemu-x86_64) and run this again"
-      ok "QEMU installed"
-    fi
-    cat >"$BIN/agy" <<EOF
-#!/bin/sh
-# Antigravity CLI through QEMU: the official binary needs SSE4.1/SSE4.2/POPCNT, which this CPU lacks.
-exec qemu-x86_64 -cpu max "$dir/antigravity" "\$@"
-EOF
-    chmod +x "$BIN/agy"
-    ok "installed $(short "$BIN/agy") (through QEMU; expect it to be slower than the others)"
-    spin "starting agy once through QEMU (this one can take a minute)" "$BIN/agy" --version ||
-      fail "agy did not start even under QEMU; please open an issue at https://github.com/$REPO"
-    v=$(grep -m1 . "$tmp/out" || true)
-    ok "agy works${v:+: $v}"
-    installed+=("$(printf '%-9s %s' agy "$v")")
   fi
 }
 
@@ -299,7 +353,7 @@ removal_hint() { # <tool> <path>
 }
 found=0
 for t in "${tools[@]}"; do
-  [ "$t" = agy ] && continue
+  [ "$t" = agy ] || [ "$t" = claude ] && continue # official builds: installed elsewhere, they don't crash-shadow
   while IFS= read -r p; do
     [ -n "$p" ] && [ "$p" != "$BIN/$t" ] || continue
     [ $found = 1 ] || warn "older copies are still installed (they crash on this CPU). New terminals use the old-CPU builds anyway, but you can remove them:"

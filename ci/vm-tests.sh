@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside a VM whose CPU is an emulated Core 2 (workflow "6. Whole system"), after install.sh: uses bun,
-# opencode and cline the way a person would, including the separate programs they start. Any illegal instruction,
+# opencode, cline and claude the way a person would, including the separate programs they start. Any illegal instruction,
 # in any process, also lands in the kernel log, which the workflow checks afterwards.
 set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH" OPENCODE_DISABLE_AUTOUPDATE=1 CLINE_NO_AUTO_UPDATE=1
@@ -61,6 +61,28 @@ if [ "${STRESS:-0}" -gt 0 ]; then
     done
   done
   exit 0
+fi
+
+# Claude Code here is the official binary run by QEMU's user-mode emulator (install.sh set that up), inside this
+# emulated machine: slow, so the limits are generous. Anything it started outside the emulator would be an illegal
+# instruction in the kernel log.
+claude_tests() {
+  step "claude: commands (official binary through QEMU)"
+  check "claude --version" timeout 600 claude --version
+  check "claude --help" bash -c 'timeout 900 claude --help | head -5'
+  check "claude mcp list" timeout 1200 claude mcp list
+  step "claude: doctor (checks its file search, the system's ripgrep)"
+  check "rg is installed" rg --version
+  check "claude doctor draws" tui 600 claude doctor
+  step "claude: full-screen interface"
+  mkdir -p "$HOME/proj" && cd "$HOME/proj" || exit 1
+  check "claude TUI stays up and draws" tui 600 claude
+}
+if [ "${ONLY:-}" = claude ]; then
+  claude_tests
+  echo
+  [ $failed -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
+  exit $failed
 fi
 
 step "versions"
@@ -131,6 +153,8 @@ check "cline hub status" bash -c 'cline hub status | tee /dev/stderr | grep -q "
 cline hub stop || true
 mkdir -p "$work/proj" && cd "$work/proj" || exit 1
 check "cline TUI stays up and draws" tui 150 cline
+
+[ -x "$HOME/.local/bin/claude" ] && claude_tests
 
 echo
 [ $failed -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"

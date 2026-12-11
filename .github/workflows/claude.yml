@@ -1,15 +1,16 @@
 name: 7. Claude Code on legacy CPUs
 
-# Claude Code is closed source (downloads.claude.ai ships a Bun-compiled binary only), so it cannot be rebuilt.
-# This looks at the official binary: which runtime it embeds, which emulated CPUs it runs on, where it faults on a
-# Core 2, and how it behaves through QEMU's user-mode emulator.
+# Claude Code is closed source (downloads.claude.ai ships a binary only, built on Anthropic's own Bun), so it cannot
+# be rebuilt. This checks the official binary on emulated CPUs (it must crash before Nehalem and run from Nehalem
+# on), reports the faulting instruction, and tests what install.sh sets up on an old machine: the official binary
+# through QEMU's user-mode emulator, with nothing left that would run outside the emulator.
 on:
   push:
     paths: [.github/workflows/claude.yml]
   workflow_dispatch:
     inputs:
       claude_version:
-        description: "Claude Code version (empty = latest)"
+        description: "Claude Code version for the CPU checks (empty = latest; install.sh always takes the latest)"
         default: ""
 
 permissions:
@@ -28,7 +29,6 @@ jobs:
           set -euo pipefail
           base=https://downloads.claude.ai/claude-code-releases
           v="${{ inputs.claude_version }}"; [ -n "$v" ] || v=$(curl -fsSL "$base/latest")
-          echo "VERSION=$v" >> "$GITHUB_ENV"
           curl -fsSL -o "$RUNNER_TEMP/manifest.json" "$base/$v/manifest.json"
           sum=$(jq -r '.platforms["linux-x64"].checksum' "$RUNNER_TEMP/manifest.json")
           mkdir -p "$RUNNER_TEMP/claude"
@@ -37,53 +37,21 @@ jobs:
           chmod +x "$RUNNER_TEMP/claude/claude"
           ls -la "$RUNNER_TEMP/claude"; file "$RUNNER_TEMP/claude/claude"
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user gdb binutils strace >/dev/null
-      - name: Native (modern CPU) baseline, and the Bun inside
-        continue-on-error: true
+          "$RUNNER_TEMP/claude/claude" --version
+      - name: It crashes before Nehalem and runs from Nehalem on
         run: |
           set -uo pipefail
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          c="$RUNNER_TEMP/claude/claude"
-          time "$c" --version
-          echo "--- as bun (BUN_BE_BUN=1)"
-          BUN_BE_BUN=1 "$c" --version
-          BUN_BE_BUN=1 "$c" --revision
-          BUN_BE_BUN=1 "$c" -e 'console.log(JSON.stringify({bun: Bun.version, rev: Bun.revision, exec: process.execPath, v: process.versions}, null, 1))'
-      - name: ELF layout (where is the program stored?)
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          c="$RUNNER_TEMP/claude/claude"
-          readelf -SW "$c" | head -60
-          readelf -lW "$c" | head -40
-          echo "--- last bytes"; tail -c 96 "$c" | xxd
-          echo "--- occurrences of the old trailer"; grep -c -a -- '---- Bun! ----' "$c" || true
-      - name: Same runtime as a stock Bun release?
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          c="$RUNNER_TEMP/claude/claude"
-          bv=$(BUN_BE_BUN=1 "$c" --version)
-          echo "embedded Bun: $bv"
-          cd "$RUNNER_TEMP"
-          for flavor in bun-linux-x64-baseline bun-linux-x64; do
-            curl -fsSL -o "$flavor.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$bv/$flavor.zip" || { echo "no $flavor for $bv"; continue; }
-            unzip -q -o "$flavor.zip"
-            bash "$GITHUB_WORKSPACE/legacy/ci/same-runtime.sh" "$flavor/bun" "$c" || true
-          done
-          echo "--- our legacy releases"; curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '.[].tag_name' | grep '^bun-' || true
-      - name: Static ISA report
-        continue-on-error: true
-        run: bash legacy/ci/isascan.sh "$RUNNER_TEMP/claude/claude"
-      - name: Which emulated CPUs can run it?
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          export HOME="$RUNNER_TEMP/home"
-          c="$RUNNER_TEMP/claude/claude"
-          for cpu in Conroe Opteron_G2 Penryn Nehalem Westmere SandyBridge Haswell max; do
+          c="$RUNNER_TEMP/claude/claude" bad=0
+          for cpu in Conroe Opteron_G2 Penryn Nehalem Westmere SandyBridge max; do
             rc=0; out=$(timeout 300 qemu-x86_64 -cpu $cpu "$c" --version 2>&1) || rc=$?
-            echo "[$cpu] exit $rc: $(echo "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"
+            echo "[$cpu] exit $rc: $(echo "$out" | tail -1 | cut -c1-120)"
+            case $cpu in
+              Conroe | Opteron_G2 | Penryn) [ $rc -eq 132 ] || { echo "::error::expected an illegal instruction on $cpu"; bad=1; } ;;
+              *) [ $rc -eq 0 ] || { echo "::warning::the official build no longer runs on $cpu (exit $rc)"; } ;;
+            esac
           done
+          exit $bad
       - name: Where does it fault on a Core 2?
         continue-on-error: true
         run: |
@@ -94,42 +62,61 @@ jobs:
           sleep 5
           timeout 300 gdb -q -batch -ex 'target remote :1234' -ex 'handle SIGSEGV nostop noprint pass' -ex 'handle SIGUSR1 nostop noprint pass' \
             -ex 'handle SIGUSR2 nostop noprint pass' -ex 'handle SIGBUS nostop noprint pass' \
-            -ex 'continue' -ex 'info registers rip' -ex 'x/6i $pc' -ex 'bt 8' "$c" 2>&1 | tail -30
+            -ex 'continue' -ex 'info registers rip' -ex 'x/6i $pc' "$c" 2>&1 | tail -8
           kill %1 2>/dev/null || true
-      - name: Settings it reads (names found in the binary)
+      - name: Static ISA report
+        continue-on-error: true
+        run: bash legacy/ci/isascan.sh "$RUNNER_TEMP/claude/claude"
+      - name: The settings install.sh relies on (their text inside the binary)
         continue-on-error: true
         run: |
           set -uo pipefail
           c="$RUNNER_TEMP/claude/claude"
-          for name in DISABLE_AUTOUPDATER DISABLE_UPDATES USE_BUILTIN_RIPGREP CLAUDE_CODE_USE_NATIVE_FILE_SEARCH BUN_BE_BUN CLAUDE_CODE_EXECPATH ripgrep --ripgrep; do
-            printf '%-40s %s\n' "$name" "$(grep -c -a -F -- "$name" "$c" || true)"
+          for name in USE_BUILTIN_RIPGREP DISABLE_AUTOUPDATER CLAUDE_CODE_EXECPATH; do
+            echo "--- $name"; { grep -a -o ".\{0,260\}$name.\{0,260\}" "$c" || true; } | head -3 | tr -c '[:print:]\n' '.'
           done
-          echo "--- env names near ripgrep"; strings -n 8 "$c" | grep -o '[A-Z_]*RIPGREP[A-Z_]*' | sort | uniq -c | sort -rn | head
-          echo "--- how it calls itself"; strings -n 8 "$c" | grep -oE '.{80}process\.execPath.{120}' | grep -iE 'ripgrep|spawn|argv0' | head -12
-      - name: Programs it starts (strace of the native run)
-        continue-on-error: true
+
+      # On this machine's modern CPU the installer would link the official binary directly. LEGACY_FORCE_QEMU=1 makes
+      # it take the path it takes on an old CPU. In a terminal (script), as people run it.
+      - name: install.sh claude, taking the QEMU path
+        run: |
+          set -euo pipefail
+          export LEGACY_BIN_DIR="$RUNNER_TEMP/bin" LEGACY_SHARE_DIR="$RUNNER_TEMP/share" HOME="$RUNNER_TEMP/home2"
+          export TERM=xterm LANG=C.UTF-8 LEGACY_FORCE_QEMU=1
+          mkdir -p "$HOME"
+          ! command -v rg || echo "rg is already here: $(command -v rg)"
+          script -qefc "bash legacy/install.sh claude" /dev/null
+          echo "--- $LEGACY_BIN_DIR/claude"; cat "$LEGACY_BIN_DIR/claude"
+          grep -q 'qemu-x86_64 -cpu max' "$LEGACY_BIN_DIR/claude"
+          command -v rg
+          time "$LEGACY_BIN_DIR/claude" --version
+          time "$LEGACY_BIN_DIR/claude" --help | head -8
+          time timeout 300 "$LEGACY_BIN_DIR/claude" mcp list </dev/null
+      # qemu-user does not follow a program into the programs it starts: anything Claude Code starts from its own
+      # binary would run on the real CPU and crash on an old one. `claude doctor` checks its file search (ripgrep);
+      # trace every program started and fail if the official binary is ever started outside QEMU.
+      - name: Nothing runs outside QEMU (trace of every program started)
         run: |
           set -uo pipefail
-          export HOME="$RUNNER_TEMP/home"
-          c="$RUNNER_TEMP/claude/claude"
-          strace -f -e trace=execve -o "$RUNNER_TEMP/exec.log" "$c" --version || true
-          strace -f -e trace=execve -o "$RUNNER_TEMP/exec2.log" "$c" doctor </dev/null >/dev/null 2>&1 || true
-          strace -f -e trace=execve -o "$RUNNER_TEMP/exec3.log" timeout 60 "$c" mcp list </dev/null || true
-          for f in exec exec2 exec3; do echo "--- $f"; grep -v ENOENT "$RUNNER_TEMP/$f.log" | cut -c1-260 | head -25; done
-      - name: Through qemu-x86_64 -cpu max (what an installer could set up)
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          export HOME="$RUNNER_TEMP/home" DISABLE_AUTOUPDATER=1
-          c="$RUNNER_TEMP/claude/claude"
-          time qemu-x86_64 -cpu max "$c" --version
-          time qemu-x86_64 -cpu max "$c" --help | head -15
-          time timeout 120 qemu-x86_64 -cpu max "$c" mcp list </dev/null || true
+          export HOME="$RUNNER_TEMP/home2" TERM=xterm LANG=C.UTF-8
+          bin="$RUNNER_TEMP/bin/claude" real="$RUNNER_TEMP/share/claude/claude"
+          trace() {  # trace <log> <command...>
+            local log=$1; shift
+            timeout --signal=TERM --kill-after=10 120 strace -f -e trace=execve -o "$log" \
+              script -qefc "$*" /dev/null </dev/null >/dev/null 2>&1 || true
+            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)//' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
+          }
+          echo "=== as installed"; trace "$RUNNER_TEMP/exec.log" "$bin doctor"
+          echo "=== control: without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" "qemu-x86_64 -cpu max $real doctor"
+          outside() { grep -E 'execve\(' "$1" | grep -v ENOENT | grep -E "execve\(\"($real|/proc/self/exe)\"" || true; }
+          echo "=== started outside QEMU, control:"; outside "$RUNNER_TEMP/exec-control.log"
+          echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"
+          [ -z "$(outside "$RUNNER_TEMP/exec.log")" ] || { echo "::error::the official binary was started outside QEMU"; exit 1; }
+          grep -E 'execve\("[^"]*/rg"' "$RUNNER_TEMP/exec.log" | grep -v ENOENT | head -2 || echo "::warning::doctor did not start the system's rg"
       - name: Full-screen interface through QEMU
-        continue-on-error: true
         timeout-minutes: 10
         run: |
           set -uo pipefail
-          export HOME="$RUNNER_TEMP/home" DISABLE_AUTOUPDATER=1
+          export HOME="$RUNNER_TEMP/home2" USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1
           mkdir -p "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
-          bash "$GITHUB_WORKSPACE/legacy/ci/tui-probe.sh" max 90 "$RUNNER_TEMP/claude/claude"
+          bash "$GITHUB_WORKSPACE/legacy/ci/tui-probe.sh" max 90 "$RUNNER_TEMP/share/claude/claude"
