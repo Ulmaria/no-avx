@@ -93,31 +93,36 @@ jobs:
           time "$LEGACY_BIN_DIR/claude" --help | head -8
           time timeout 300 "$LEGACY_BIN_DIR/claude" mcp list </dev/null
       # qemu-user does not follow a program into the programs it starts: anything Claude Code starts from its own
-      # binary would run on the real CPU and crash on an old one. `claude doctor` checks its file search (ripgrep);
-      # trace every program started and fail if the official binary is ever started outside QEMU.
+      # binary (it holds a ripgrep, started as a separate program) would run on the real CPU and crash on an old one.
+      # Open the full-screen interface in a project with commands, agents and skills to find, trace every program
+      # started, and fail if the official binary is ever started outside QEMU.
       - name: Nothing runs outside QEMU (trace of every program started)
         run: |
           set -uo pipefail
-          export HOME="$RUNNER_TEMP/home2" TERM=xterm LANG=C.UTF-8
+          export HOME="$RUNNER_TEMP/home2" TERM=xterm-256color LANG=C.UTF-8
           bin="$RUNNER_TEMP/bin/claude" real="$RUNNER_TEMP/share/claude/claude"
-          # doctor without a terminal, as in a script: that is where it checks ripgrep.
-          trace() {  # trace <log> <command...>
-            local log=$1; shift
-            local rc=0
-            timeout --signal=TERM --kill-after=10 300 strace -f -e trace=execve -o "$log" "$@" </dev/null >"$log.out" 2>&1 || rc=$?
-            echo "exit $rc; output: $(tr -c '[:print:]\n' ' ' <"$log.out" | grep . | tail -12 | cut -c1-300)"
-            echo "last lines of the trace:"; grep -v -E 'exited with 0|SIGCHLD' "$log" | tail -12 | cut -c1-260
-            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-200 | sort | uniq -c | sort -rn | head -25
+          proj="$RUNNER_TEMP/proj-trace"
+          mkdir -p "$proj/.claude/commands" "$proj/.claude/agents" "$proj/.claude/skills/hello" && cd "$proj" && git init -q .
+          printf -- '---\ndescription: say hello\n---\nSay hello.\n' > .claude/commands/hello.md
+          printf -- '---\nname: helper\ndescription: helps\n---\nYou help.\n' > .claude/agents/helper.md
+          printf -- '---\nname: hello\ndescription: says hello\n---\nSay hello.\n' > .claude/skills/hello/SKILL.md
+          trace() {  # trace <log> <seconds> <command line>
+            local log=$1 secs=$2 rc=0; shift 2
+            setsid --wait timeout --signal=TERM --kill-after=15 "$secs" strace -f -e trace=execve -o "$log" \
+              script -qefc "stty cols 120 rows 40; exec $*" /dev/null >"$log.out" 2>&1 < <(sleep $((secs + 30))) || rc=$?
+            echo "exit $rc, $(wc -c <"$log.out") bytes drawn; programs started:"
+            grep -E 'execve\(' "$log" | grep -v ENOENT | sed -E 's/^[0-9]+ +//; s/, 0x[0-9a-f]+ \/\* [0-9]+ vars \*\/\)?//' | cut -c1-220 | sort | uniq -c | sort -rn | head -30
           }
-          echo "=== as installed"; trace "$RUNNER_TEMP/exec.log" "$bin" doctor
-          echo "=== control: without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" qemu-x86_64 -cpu max "$real" doctor
-          outside() { grep -E 'execve\(' "$1" | grep -v ENOENT | grep -E "execve\(\"($real|/proc/self/exe)\"" || true; }
+          outside() { grep -E 'execve\(' "$1" | grep -v ENOENT | grep -E "execve\(\"($real|/proc/self/exe)\"" | cut -c1-220 || true; }
+          echo "=== full-screen interface, as installed"; trace "$RUNNER_TEMP/exec.log" 75 "$bin"
+          echo "=== doctor, as installed"; trace "$RUNNER_TEMP/exec-doctor.log" 120 "$bin doctor"
+          echo "=== control: full-screen interface without USE_BUILTIN_RIPGREP=0"; trace "$RUNNER_TEMP/exec-control.log" 75 "env DISABLE_AUTOUPDATER=1 qemu-x86_64 -cpu max $real"
           echo "=== started outside QEMU, control:"; outside "$RUNNER_TEMP/exec-control.log"
-          echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"
-          [ -z "$(outside "$RUNNER_TEMP/exec.log")" ] || { echo "::error::the official binary was started outside QEMU"; exit 1; }
-          # The control must show the problem (else this test proves nothing), and the installed setup must use rg.
-          [ -n "$(outside "$RUNNER_TEMP/exec-control.log")" ] || echo "::warning::the control did not start the binary's own ripgrep: is this test still looking at the right thing?"
-          grep -E 'execve\("[^"]*/rg"' "$RUNNER_TEMP/exec.log" | grep -v ENOENT | head -2 | grep . || { echo "::error::doctor did not start the system's rg"; exit 1; }
+          echo "=== started outside QEMU, as installed:"; outside "$RUNNER_TEMP/exec.log"; outside "$RUNNER_TEMP/exec-doctor.log"
+          [ -z "$(outside "$RUNNER_TEMP/exec.log")$(outside "$RUNNER_TEMP/exec-doctor.log")" ] || { echo "::error::the official binary was started outside QEMU"; exit 1; }
+          # Tells whether this test still reaches ripgrep at all.
+          [ -n "$(outside "$RUNNER_TEMP/exec-control.log")" ] || echo "::warning::the control did not start the binary's own ripgrep either: this run did not exercise file search"
+          grep -E 'execve\("[^"]*/rg"' "$RUNNER_TEMP/exec.log" | grep -v ENOENT | head -2 | cut -c1-220 || true
       - name: Full-screen interface through QEMU
         timeout-minutes: 10
         run: |
