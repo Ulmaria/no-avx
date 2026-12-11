@@ -1,6 +1,6 @@
 name: 5. Installer
 
-# Runs install.sh for real (it downloads the newest builds from this repository's releases, all at once) and checks
+# Runs install.sh for real (it downloads the newest builds from this repository's releases) and checks
 # that each command starts. Run it after publishing new builds too.
 on:
   push:
@@ -24,6 +24,20 @@ jobs:
           export LEGACY_BIN_DIR="$RUNNER_TEMP/bin" LEGACY_SHARE_DIR="$RUNNER_TEMP/share" HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"
           time bash install.sh bun opencode cline
+          "$LEGACY_BIN_DIR/bun" --version
+          OPENCODE_DISABLE_AUTOUPDATE=1 "$LEGACY_BIN_DIR/opencode" --version
+          CLINE_NO_AUTO_UPDATE=1 "$LEGACY_BIN_DIR/cline" --version
+      # The first run has no terminal, so it prints plain lines. People run it in a terminal, where it draws a
+      # progress bar for each download and a spinner for each slow step: run that path too.
+      - name: Same again in a terminal (progress bars and spinners)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export LEGACY_BIN_DIR="$RUNNER_TEMP/bin2" LEGACY_SHARE_DIR="$RUNNER_TEMP/share2" HOME="$RUNNER_TEMP/home2"
+          export TERM=xterm LANG=C.UTF-8
+          mkdir -p "$HOME"
+          script -qefc "bash install.sh bun opencode cline" /dev/null
           "$LEGACY_BIN_DIR/bun" --version
           OPENCODE_DISABLE_AUTOUPDATE=1 "$LEGACY_BIN_DIR/opencode" --version
           CLINE_NO_AUTO_UPDATE=1 "$LEGACY_BIN_DIR/cline" --version
