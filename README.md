@@ -104,12 +104,21 @@ Results so far, over seven runs:
   such crash. The `stress` input repeats the starts and counts failures, with the official builds included when the
   emulated CPU can run them.
 
-On 2026-12-11, with opencode 2.5.1, the single-core VM was less steady than before: two full runs each had
-failures (a tier-up abort in `cline hub start`; in the other a segmentation fault in `cline --version`, an abort in
-opencode's TUI and time limits hit), never an illegal instruction. A stress run of 15 starts each, FTL on and off,
-gave: opencode 2.5.1 failed 1 of 30, Cline 3.0.76 2 of 30, Bun 0 of 30; the previous builds in the same VM,
-opencode 1.19.4 0 of 30 and Cline 3.0.73 1 of 30. The old builds fail there too, so this points at the emulator
-again, but the sample is small.
+On 2026-12-11 the crashes came back in the VM (aborts with `Unexpected code block in DFG->FTL tier-up`,
+segmentation faults at address `0x8`). They come from the runner's QEMU 8.2, not from the builds: others report
+the same two crashes for the official Bun under QEMU 8.x and none on real hardware or QEMU 11
+([oven-sh/bun#50394](https://github.com/oven-sh/bun/issues/50394),
+[rcore-os/tgoskits#3199](https://github.com/rcore-os/tgoskits/issues/3199)). 100 starts each of opencode 2.5.1
+and Cline 3.0.76 on the emulated Core 2:
+
+| QEMU | settings | opencode failed | Cline failed |
+| --- | --- | --- | --- |
+| 8.2 (runner) | default | 2 | 12 |
+| 8.2 (runner) | `BUN_JSC_usePollingTraps=1` | 0 | 3 |
+| 8.2 (runner) | `BUN_JSC_useConcurrentJIT=0` | 0 | 0 |
+| 11.1.4 | default | 0 | 0 |
+
+`6. Whole system` now runs the VM with the latest QEMU (from Arch Linux, in a container).
 
 Emulation proves which instructions run. It does not reproduce the timing of a real old PC: that is the final test.
 

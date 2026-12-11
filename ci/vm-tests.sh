@@ -152,7 +152,10 @@ check "opencode TUI stays up and draws (--standalone)" tui 150 opencode --standa
 timeout 120 opencode service stop || true
 
 step "cline: hub daemon and full-screen interface"
-check "cline hub start" cline hub start
+# cline waits 15 s for its hub to come up. The emulated CPU is many times slower than a real one, and the hub
+# sometimes needs longer: it is then running all the same. So the hub must be running within 90 s; a crash fails.
+check "cline hub start" bash -c 'cline hub start; rc=$?; [ $rc -eq 0 ] && exit 0; [ $rc -ge 128 ] && exit $rc
+  for i in $(seq 1 18); do sleep 5; cline hub status | grep -q "\"running\": *true" && { echo "(up after the 15 s limit)"; exit 0; }; done; exit $rc'
 sleep 20
 check "cline hub status" bash -c 'cline hub status | tee /dev/stderr | grep -q "\"running\": *true"'
 cline hub stop || true
