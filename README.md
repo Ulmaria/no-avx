@@ -194,13 +194,6 @@ where programs are) or run the installer again.
 - Everything goes into `~/.local/bin` and `~/.local/share/legacy-cpu-agents`; nothing needs `sudo` except
   installing QEMU for `agy` and `claude`, and ripgrep for `claude`. On Arch, if pacman's package list is out of date, that runs a full `pacman -Syu`.
 
-## In Ulmaria
-
-The [Ulmaria installer](https://github.com/Ulmaria/installer) offers these builds on processors without SSE4.2
-("AI coding agents for this processor" on its Extras page). It installs Bun, opencode and Cline to
-`/opt/legacy-cpu-agents` from the releases named in its `pins-agents.env`, each checked against a SHA-256, and
-its `ulmaria-check` starts each one. Antigravity is not included: its download cannot be pinned to a checked version.
-
 ## Rebuilding for a new upstream release
 
 Run the workflows in order from the Actions tab with the new versions: `1. WebKit` (Bun version) →
@@ -208,12 +201,11 @@ Run the workflows in order from the Actions tab with the new versions: `1. WebKi
 
 - `1. WebKit` is only needed when the Bun release pins a new WebKit commit (1.4.5 uses the same one as 1.4.4).
 - GitHub's "latest release" of opencode points at the 1.x line; look at the release list for the newest 2.x.
-- `3. Apps` never replaces a release that already exists (other installers pin its checksum). An input left empty
+- `3. Apps` never replaces a release that already exists (anything that pins its checksum would break). An input left empty
   takes its default: type `none` to skip a tool.
 - oven-sh deletes old toolchain images from ghcr.io. `2. Bun` then uses this repo's copy
-  (`ghcr.io/ulmaria/legacy-cpu-agents-toolchain`), or builds the `base` stage of oven-sh/WebKit's Dockerfile at the
+  on ghcr.io, or builds the `base` stage of oven-sh/WebKit's Dockerfile at the
   pinned commit and keeps a copy.
-- To use new builds in Ulmaria, copy their tags and checksums into the installer's `pins-agents.env`.
 
 ## Changes
 
@@ -229,7 +221,7 @@ Run the workflows in order from the Actions tab with the new versions: `1. WebKi
 
 **2026-11-28**
 
-- Moved from `abderrahmane-harouat/legacy-cpu-agents` to the Ulmaria organization (the old address redirects).
+- The repository moved to a new address (the old one redirects).
 - Bun 1.4.4 → 1.4.5, Cline CLI 3.0.73 → 3.0.76, opencode 1.19.4 → 1.19.6 and, new, opencode 2.4.2. The Bun and
   Cline patches applied unchanged.
 - `3. Apps` builds opencode 2.x, scans its prebuilt native parts and runs `opencode-pty` on the emulated CPUs.
@@ -237,7 +229,6 @@ Run the workflows in order from the Actions tab with the new versions: `1. WebKi
 - Cline: its Bun license notices are regenerated for the Bun it is built with.
 - `install.sh` downloads everything at the same time, lists the releases once, and uses `GITHUB_TOKEN` when set.
 - New workflows `5. Installer` and `6. Whole system`, and `ci/vm-tests.sh`.
-- Ulmaria's installer offers these builds on old processors.
 
 **Still open**
 

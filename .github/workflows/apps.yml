@@ -5,8 +5,8 @@ name: 3. opencode + Cline for legacy CPUs
 # checked to embed exactly that runtime, then exercised (CLI, server, full TUI) on emulated old CPUs.
 on:
   workflow_dispatch:
-    # A release that already exists is never replaced: its files' checksums are pinned by other installers
-    # (Ulmaria's pins-agents.env). An input left empty takes its default, so skip a tool with the word none.
+    # A release that already exists is never replaced: anything that pins its files' checksums would break.
+    # An input left empty takes its default, so skip a tool with the word none.
     inputs:
       bun_version:
         description: "Legacy Bun release to build with (bun-v<version>-legacy)"
@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           tag="opencode-v$VERSION-legacy"
           if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q 'legacy.tar.gz$'; then
-            echo "::warning::$tag is already published and was left as it is: installers pin its checksum. Delete the release first to replace it."; exit 0
+            echo "::warning::$tag is already published and was left as it is: its checksum may be pinned elsewhere. Delete the release first to replace it."; exit 0
           fi
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "opencode $VERSION for legacy x86-64 CPUs" \
@@ -246,7 +246,7 @@ jobs:
           set -euo pipefail
           tag="cline-v$VERSION-legacy"
           if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q 'legacy.tar.gz$'; then
-            echo "::warning::$tag is already published and was left as it is: installers pin its checksum. Delete the release first to replace it."; exit 0
+            echo "::warning::$tag is already published and was left as it is: its checksum may be pinned elsewhere. Delete the release first to replace it."; exit 0
           fi
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "Cline CLI $VERSION for legacy x86-64 CPUs" \
@@ -353,7 +353,7 @@ jobs:
           set -euo pipefail
           tag="opencode-v$VERSION-legacy"
           if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -q 'legacy.tar.gz$'; then
-            echo "::warning::$tag is already published and was left as it is: installers pin its checksum. Delete the release first to replace it."; exit 0
+            echo "::warning::$tag is already published and was left as it is: its checksum may be pinned elsewhere. Delete the release first to replace it."; exit 0
           fi
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "opencode $VERSION for legacy x86-64 CPUs" \
